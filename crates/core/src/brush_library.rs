@@ -12,6 +12,7 @@ use procraft_engine::curve::Curve;
 use procraft_engine::geom::Vec2;
 use procraft_engine::library::{BrushSet, SHELF};
 
+use crate::brush_files::{find_procreate_assets, import_procreate_library};
 use crate::{CanvasSession, State};
 
 /// A set in the library as it is now: the shipped sets as edited, and the user's own.
@@ -1174,6 +1175,21 @@ impl CanvasSession {
         let dir = std::path::PathBuf::from(dir);
         let library = dir.join(LIBRARY_FILE).to_string_lossy().into_owned();
         let loaded = self.load_brush_library_file(library.clone());
+        // nothing kept yet: bring in the Procreate Library from the assets, if we can find them
+        let imported = if !loaded {
+            find_procreate_assets(&dir)
+                .and_then(|assets_dir| import_procreate_library(&assets_dir))
+                .is_some_and(|sets| {
+                    let mut st = self.shared.lock();
+                    st.library = sets;
+                    st.sliders.clear();
+                    st.move_brush_refs(Some);
+                    true
+                })
+        } else {
+            false
+        };
+        let loaded = loaded || imported;
         let seen_file = dir.join(SEEN_FILE);
         let kept_seen = std::fs::read_to_string(&seen_file).ok();
         let seen: Vec<u32> = kept_seen

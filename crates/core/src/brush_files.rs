@@ -12,6 +12,7 @@ use procraft_engine::textures::{self, TEXTURE_SIZE, grain, shape};
 
 use crate::CanvasSession;
 use crate::brush_library::LibrarySet;
+use std::path::Path;
 
 /// The set brushes from single brush files go into.
 const IMPORTED: &str = "Imported";
@@ -1765,6 +1766,75 @@ pub(crate) fn sized_gray_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> 
         let _ = writer.finish();
     }
     out
+}
+
+/// The name of the Procreate Library set.
+const PROCREATE_NAME: &str = "Procreate Library";
+
+/// The Procreate brush set folders, in shelf order.
+const PROCREATE_SETS: [&str; 18] = [
+    "Basics", "Charcoals", "Comics", "Creative", "Design", "Digital",
+    "Gouache", "Grunge", "Inks", "Lettering", "Markers", "Oils",
+    "Paints", "Pastels", "Pencils", "Pens", "Street Art", "Watercolors",
+];
+
+/// The icon each Procreate set starts with (matches shipped icons where names overlap).
+const PROCREATE_ICONS: [u32; 18] = [
+    5, 46, 5, 5, 5, 5,
+    5, 5, 43, 5, 5, 5,
+    44, 5, 42, 5, 5, 13,
+];
+
+/// Finds the assets directory holding the Procreate Library: `dir/assets`, `dir.parent/assets`,
+/// or the current directory's `assets`.
+fn find_procreate_assets(dir: &Path) -> Option<std::path::PathBuf> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    candidates.push(dir.join("assets"));
+    if let Some(parent) = dir.parent() {
+        candidates.push(parent.join("assets"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("assets"));
+    }
+    candidates.into_iter().find(|p| p.join(PROCREATE_NAME).is_dir())
+}
+
+/// Imports the Procreate Library brushes from `assets_dir/Procreate Library/<SetName>/`.
+/// Returns one [`LibrarySet`] per set folder, with brushes converted from each `.brush` file.
+/// Skips files that can't be read, one at a time.
+pub(crate) fn import_procreate_library(assets_dir: &Path) -> Option<Vec<LibrarySet>> {
+    let library_dir = assets_dir.join(PROCREATE_NAME);
+    if !library_dir.is_dir() {
+        return None;
+    }
+    let mut sets = Vec::new();
+    for (set_name, &icon) in PROCREATE_SETS.iter().zip(PROCREATE_ICONS.iter()) {
+        let set_dir = library_dir.join(set_name);
+        if !set_dir.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&set_dir) else { continue };
+        let mut brushes = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("brush") {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let Some(file) = BrushFile::read(&bytes) else { continue };
+            brushes.push(file.into_brush());
+        }
+        if brushes.is_empty() {
+            continue;
+        }
+        sets.push(LibrarySet {
+            name: set_name.to_owned(),
+            brushes,
+            origins: vec![None; brushes.len()],
+            icon,
+        });
+    }
+    (!sets.is_empty()).then_some(sets)
 }
 
 #[cfg(test)]

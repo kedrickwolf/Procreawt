@@ -5,12 +5,14 @@
 //! file's own numbers. A set file is a zip of brushes, each in a folder of its own, with
 //! `brushset.plist` giving the set's name and the folders in order.
 
-use crate::brush::{BRUSH_BEHIND, Brush, GRAIN_HEIGHT, GRAIN_LINEAR_HEIGHT, Notches, PressureCurve, SIZE_CURVE};
+use crate::brush::{Author, BRUSH_BEHIND, Brush, GRAIN_HEIGHT, GRAIN_LINEAR_HEIGHT, Notches, PressureCurve, SIZE_CURVE, StockImage};
+use crate::curve::Curve;
 use crate::document::BlendMode;
 use crate::geom::Vec2;
 use crate::keyed::{Archive, Builder, Object};
 use crate::plist::Value;
 use crate::zip::{ZipReader, ZipWriter};
+use std::sync::Arc;
 
 /// A brush as a brush file holds it.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +63,61 @@ pub enum Texture {
     Stock { name: String, inverted: bool },
     /// An image in the file (PNG or JPEG bytes).
     Image { bytes: Vec<u8>, inverted: bool },
+}
+
+impl BrushFile {
+    /// Converts this brush file into a brush, starting from a round pen.
+    /// Stock images named by the file are recorded; images carried in the file are not decoded here.
+    pub fn into_brush(self) -> Brush {
+        let mut brush = Brush::round_pen();
+        brush.name = self.name;
+        brush.set_settings(self.settings.iter().map(|(k, v)| (k.as_str(), *v)));
+        set_sizes(&mut brush, self.max_size, self.min_size);
+        brush.shape.rotation = self.shape_angle;
+        if let Some(points) = self.pressure_curve {
+            brush.pressure_curve = Curve::new(&points);
+        }
+        if let Some(points) = self.size_curve {
+            brush.size_curve = Curve::new(&points);
+        }
+        if let Some(points) = self.opacity_curve {
+            brush.opacity_curve = Curve::new(&points);
+        }
+        for (kind, points) in &self.pressure_curves {
+            brush.pressure_curves.set(*kind, Some(Curve::new(points)));
+        }
+        match self.shape {
+            Texture::Stock { name, inverted } => brush.stock.shape = Some(StockImage { name, inverted }),
+            _ => {}
+        }
+        match self.grain {
+            Texture::Stock { name, inverted } => brush.stock.grain = Some(StockImage { name, inverted }),
+            _ => {}
+        }
+        match self.metallic {
+            Texture::Stock { name, inverted } => brush.stock.metallic = Some(StockImage { name, inverted }),
+            _ => {}
+        }
+        match self.roughness {
+            Texture::Stock { name, inverted } => brush.stock.roughness = Some(StockImage { name, inverted }),
+            _ => {}
+        }
+        brush.sliders = self.sliders;
+        brush.notches = self.notches;
+        brush.thumbnail = self.thumbnail.map(Arc::from);
+        let name = self.author.trim();
+        if !name.is_empty() || self.author_picture.is_some() || self.signature.is_some() {
+            brush.author = Some(Author {
+                name: name.chars().take(256).collect(),
+                picture: self.author_picture.map(Arc::from),
+                signature: self.signature.map(Arc::from),
+            });
+        }
+        if let Some(secondary) = self.secondary {
+            brush.secondary = Some(Box::new(secondary.into_brush()));
+        }
+        brush
+    }
 }
 
 /// Canvas pixels a stamp's square is across at the most size, for each 1 of the file's `maxSize`.
